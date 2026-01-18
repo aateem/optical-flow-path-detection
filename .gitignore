@@ -42,3 +42,7 @@ Thumbs.db
 # Local environment variables
 .env
 .venv
+
+.cursor/
+output/
+input/
