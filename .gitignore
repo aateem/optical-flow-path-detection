@@ -1,0 +1,44 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.venv/
+venv/
+ENV/
+env/
+build/
+dist/
+
+# Distribution / packaging
+*.egg-info/
+*.egg
+nosetests.xml
+coverage.xml
+*.cover
+*.pyo
+
+# Unit test / coverage reports
+.tox/
+.nosexy
+.coverage
+.cache
+htmlcov/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Local environment variables
+.env
+.venv
