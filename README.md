@@ -6,8 +6,8 @@ This application uses "hybrid" visual odometry (VO) approach to plot a [rotary c
 flight path on an interactive map.
 
 The POC has been built via "spec driven development", all the related documents can be found at 'spec' folder:
-* PRD.md - original task description
-* SPEC.md - technical specification outlining the "math" and the OV implementation
+* [`PRD.md`](spec/PRD.md) - original task description
+* [`SPEC.md`](spec/SPEC.md) - technical specification outlining the "math" and the OV implementation
 
 
 ## Product related assumptions
@@ -100,7 +100,7 @@ DRONE_PATH_LOG_LEVEL=DEBUG poetry run drone-path-analyze
 
 ## Hybrid Visual Odometry (POC): How the math works
 
-This POC reconstructs a drone path by combining **monocular optical flow** (video) with **partial telemetry** (DJI SRT). Monocular video does *not* provide metric scale on its own, so we first **learn a pixels→meters conversion from telemetry**, then switch to **dead reckoning** when GPS (position + speed) is assumed unavailable, while the barometric height `H` remains available. This design follows the intent in `spec/PRD.md` and is specified in detail in `spec/SPEC.md`.
+This POC reconstructs a drone path by combining **monocular optical flow** (video) with **partial telemetry** (DJI SRT). Monocular video does *not* provide metric scale on its own, so we first **learn a pixels→meters conversion from telemetry**, then switch to **dead reckoning** when GPS (position + speed) is assumed unavailable, while the barometric height `H` remains available. This design follows the intent in [`spec/PRD.md`](spec/PRD.md) and is specified in detail in [`spec/SPEC.md`](spec/SPEC.md).
 
 - **References**: [`spec/PRD.md`](spec/PRD.md), [`spec/SPEC.md`](spec/SPEC.md)
 
@@ -123,7 +123,7 @@ During an initial calibration window (`DRONE_PATH_CALIBRATION_PERIOD_SEC`, defau
   - **Barometric height** (`H`, m) — used to normalize scale to a reference height and later correct scale when altitude changes.
   - **GPS lat/lon** — in this POC, the "predicted" path in Phase A is intentionally kept aligned with GPS on the map; the real value of Phase A is learning a stable scale before the handover.
 
-- **Scale per sample** (from `spec/SPEC.md`): we only learn scale when the drone is actually moving and the optical flow is above noise (`V_gps >= DRONE_PATH_MIN_GPS_SPEED`, default 0.1 m/s; `phi_flow >= DRONE_PATH_MIN_FLOW_THRESHOLD`, default 0.5 px/frame).
+- **Scale per sample** (from [`spec/SPEC.md`](spec/SPEC.md)): we only learn scale when the drone is actually moving and the optical flow is above noise (`V_gps >= DRONE_PATH_MIN_GPS_SPEED`, default 0.1 m/s; `phi_flow >= DRONE_PATH_MIN_FLOW_THRESHOLD`, default 0.5 px/frame).
   - `phi_flow` = optical flow magnitude (px/frame)
   - `FPS` = frames/sec
   - `V_gps` = GPS speed (m/s)
@@ -156,10 +156,10 @@ After the handover point (end of calibration window), GPS is treated as unavaila
   - Tradeoff: the camera intrinsics are approximated (focal length ~ frame width), which is acceptable for a POC but is not a substitute for calibration.
 
 ### Assumptions (what must be true for this to work)
-These are explicit in `spec/SPEC.md` and are also implied by how the POC is implemented:
+These are explicit in [`spec/SPEC.md`](spec/SPEC.md) and are also implied by how the POC is implemented:
 
 - **Locked gimbal / fixed camera angle**: the camera should be nadir-facing or maintain a stable oblique angle; large pitch/roll/yaw changes will bias flow and rotation estimates.
-- **Barometer available after handover**: Phase B requires a usable height measurement to compute `ratio_alt` (per `spec/SPEC.md`, the explicit `H` tag is the authoritative height). If altitude is missing, the current implementation cannot safely update dead reckoning for that time span.
+- **Barometer available after handover**: Phase B requires a usable height measurement to compute `ratio_alt` (per [`spec/SPEC.md`](spec/SPEC.md), the explicit `H` tag is the authoritative height). If altitude is missing, the current implementation cannot safely update dead reckoning for that time span.
 - **Ground "planar enough" + mostly rigid scene**: the height-based scale correction assumes the dominant motion is camera translation over a roughly planar surface with limited parallax; heavy parallax or many moving objects will degrade accuracy.
 
 ### What stakeholders should expect: drift and failure modes
