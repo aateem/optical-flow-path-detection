@@ -7,6 +7,7 @@ import numpy as np
 
 from drone_path.config import Settings
 from drone_path.geo.projector import GeoProjector
+from drone_path.log import configure_logging, get_logger
 from drone_path.models import PathPoint, TelemetryFrame
 from drone_path.parsers.srt import parse_srt
 from drone_path.vision.odometry import DeadReckoner, ScaleCalibrator
@@ -86,28 +87,80 @@ def _simulate_predicted(
 
 def main() -> int:
     settings = Settings()
+    configure_logging(settings.log_level)
+    log = get_logger(__name__)
+
+    log.info(
+        "Starting analysis",
+        video_path=str(settings.video_path),
+        telemetry_path=str(settings.telemetry_path),
+        output_dir=str(settings.output_dir),
+        log_level=settings.log_level,
+    )
     telemetry_frames = parse_srt(settings.telemetry_path)
 
     if not telemetry_frames:
-        print("Telemetry is missing or could not be parsed.")
+        log.error(
+            "Telemetry is missing or could not be parsed",
+            telemetry_path=str(settings.telemetry_path),
+        )
         return 1
+
+    telemetry_start = telemetry_frames[0].timestamp_sec
+    telemetry_end = telemetry_frames[-1].timestamp_sec
+    log.info(
+        "Telemetry parsed",
+        frames=len(telemetry_frames),
+        start_sec=round(telemetry_start, 1),
+        end_sec=round(telemetry_end, 1),
+        duration_sec=round(telemetry_end - telemetry_start, 1),
+    )
 
     gps_points = _gps_points(telemetry_frames, settings.calibration_period_sec)
     handover = _handover_point(gps_points, settings.calibration_period_sec)
+    if handover is not None:
+        log.info(
+            "Handover point set",
+            timestamp_sec=round(handover.timestamp_sec, 1),
+            lat=handover.lat,
+            lon=handover.lon,
+        )
+    else:
+        log.warning("Handover point missing; Phase B anchoring may be skipped.")
 
     if not settings.video_path.exists():
+        log.info(
+            "Video not found; running simulation mode",
+            video_path=str(settings.video_path),
+        )
         predicted_points = _simulate_predicted(gps_points, settings.calibration_period_sec)
+        output_path = settings.output_dir / settings.map_filename
+        log.info(
+            "Rendering map",
+            gps_points=len(gps_points),
+            predicted_points=len(predicted_points),
+            output_path=str(output_path),
+        )
         render_map(
             gps_points,
             predicted_points,
-            settings.output_dir / settings.map_filename,
+            output_path,
             handover_point=handover,
         )
-        print("Simulation mode complete.")
+        log.info("Simulation mode complete", output_path=str(output_path))
         return 0
 
+    log.info("Opening video", video_path=str(settings.video_path))
     cap = cv2.VideoCapture(str(settings.video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    total_duration_sec = (frame_count / fps) if frame_count else None
+    log.info(
+        "Video opened",
+        fps=round(float(fps), 2),
+        frame_count=frame_count or None,
+        duration_sec=round(total_duration_sec, 1) if total_duration_sec else None,
+    )
 
     optical_flow = OpticalFlowTracker(settings)
     calibrator = ScaleCalibrator(
@@ -123,8 +176,16 @@ def main() -> int:
     dead_reckoner: DeadReckoner | None = None
     projector: GeoProjector | None = None
     scale_final: float | None = None
+    last_altitude_warning_sec: int | None = None
+
+    log.info(
+        "Phase A: calibration started",
+        duration_sec=settings.calibration_period_sec,
+    )
 
     frame_idx = 0
+    progress_interval_frames = int(max(1, fps * 10))
+    debug_interval_frames = int(max(1, fps))
     while True:
         ret, frame = cap.read()
         if not ret:
@@ -156,14 +217,28 @@ def main() -> int:
                     last_predicted_second = current_second
         else:
             if scale_final is None:
-                scale_final = calibrator.final_scale() or 0.0
+                raw_scale = calibrator.final_scale()
+                scale_final = raw_scale or 0.0
+                sample_count = len(calibrator.samples)
                 h_ref = calibrator.reference_height()
+                if raw_scale is None:
+                    log.warning(
+                        "Calibration finished without valid scale samples",
+                        sample_count=sample_count,
+                    )
                 if h_ref is None:
-                    print(
-                        "WARNING: No valid height samples collected during calibration. "
-                        "Using fallback behavior (ratio=1.0)."
+                    log.warning(
+                        "No valid height samples collected during calibration; "
+                        "using fallback reference height.",
+                        fallback_height_m=50.0,
                     )
                     h_ref = 50.0
+                log.info(
+                    "Calibration complete",
+                    sample_count=sample_count,
+                    reference_height_m=round(h_ref, 2),
+                    scale=round(scale_final, 6),
+                )
                 height, width = frame.shape[:2]
                 dead_reckoner = DeadReckoner(
                     scale=scale_final,
@@ -185,6 +260,19 @@ def main() -> int:
                         )
                     )
                     last_predicted_second = current_second
+                    log.info(
+                        "Phase B: dead reckoning started",
+                        handover_sec=round(handover.timestamp_sec, 1),
+                        lat=handover.lat,
+                        lon=handover.lon,
+                        reference_height_m=round(h_ref, 2),
+                        scale=round(scale_final, 6),
+                    )
+                else:
+                    log.warning(
+                        "Phase B started without a handover point; "
+                        "projection to lat/lon disabled."
+                    )
 
             if dead_reckoner is not None and projector is not None:
                 current_height = (
@@ -192,11 +280,16 @@ def main() -> int:
                 )
                 result = dead_reckoner.update(flow, current_height)
                 if result is None:
-                    if frame_idx % int(max(1, fps)) == 0:
-                        print(
-                            f"WARNING: No altitude data at t={timestamp_sec:.1f}s. "
-                            "Halting dead reckoning."
-                        )
+                    if telemetry_frame is None or telemetry_frame.altitude is None:
+                        if (
+                            last_altitude_warning_sec is None
+                            or current_second - last_altitude_warning_sec >= 10
+                        ):
+                            log.warning(
+                                "Missing altitude data; dead reckoning paused",
+                                timestamp_sec=round(timestamp_sec, 1),
+                            )
+                            last_altitude_warning_sec = current_second
                 else:
                     east_m, north_m = result
                     if last_predicted_second != current_second:
@@ -212,24 +305,47 @@ def main() -> int:
                         )
                         last_predicted_second = current_second
 
-        if frame_idx % int(max(1, fps)) == 0:
-            print(
-                f"t={timestamp_sec:6.1f}s phase={phase} flow={flow.magnitude:6.3f} "
-                f"scale={'n/a' if scale_final is None else f'{scale_final:.4f}'}"
+        if frame_idx % progress_interval_frames == 0:
+            progress_pct = None
+            if frame_count:
+                progress_pct = round(min(100.0, (frame_idx / frame_count) * 100.0), 1)
+            log.info(
+                "Processing video",
+                elapsed_sec=round(timestamp_sec, 1),
+                phase="Calibration" if phase == "A" else "DeadReckoning",
+                progress_pct=progress_pct,
+            )
+
+        if frame_idx % debug_interval_frames == 0:
+            log.debug(
+                "Frame metrics",
+                t_sec=round(timestamp_sec, 1),
+                phase=phase,
+                flow=f"{flow.magnitude:.3f}",
+                scale="n/a" if scale_final is None else f"{scale_final:.4f}",
+                features=flow.feature_count,
             )
 
     cap.release()
 
     if not predicted_points:
+        log.warning("No predicted points generated; using simulation fallback.")
         predicted_points = _simulate_predicted(gps_points, settings.calibration_period_sec)
 
+    output_path = settings.output_dir / settings.map_filename
+    log.info(
+        "Rendering map",
+        gps_points=len(gps_points),
+        predicted_points=len(predicted_points),
+        output_path=str(output_path),
+    )
     render_map(
         gps_points,
         predicted_points,
-        settings.output_dir / settings.map_filename,
+        output_path,
         handover_point=handover,
     )
-    print(f"Map saved to {settings.output_dir / settings.map_filename}")
+    log.info("Map saved", output_path=str(output_path))
     return 0
 
 
