@@ -114,6 +114,7 @@ def main() -> int:
         fps=fps,
         min_flow_threshold=settings.min_flow_threshold,
         min_gps_speed=settings.min_gps_speed,
+        scale_percentile=settings.scale_percentile,
     )
 
     telemetry_by_second = _telemetry_index(telemetry_frames)

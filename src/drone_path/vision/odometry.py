@@ -13,6 +13,7 @@ class ScaleCalibrator(BaseModel):
     fps: float
     min_flow_threshold: float
     min_gps_speed: float
+    scale_percentile: int = 70
     samples: list[tuple[float, float]] = Field(default_factory=list)  # (scale, height) pairs
 
     def update(
@@ -31,20 +32,19 @@ class ScaleCalibrator(BaseModel):
         return scale
 
     def final_scale(self) -> float | None:
-        """Returns scale normalized to reference height using 75th percentile."""
+        """Returns scale normalized to reference height using configurable percentile."""
         if not self.samples:
             return None
         
         h_ref = self.reference_height()
         if h_ref is None:
-            # Fallback: no height normalization, use 75th percentile
-            return float(np.percentile([s for s, h in self.samples], 75))
+            # Fallback: no height normalization
+            return float(np.percentile([s for s, h in self.samples], self.scale_percentile))
         
         # Normalize all scale samples to reference height
         # K_normalized = K_raw × (H_ref / H_sample)
         normalized_scales = [scale * (h_ref / height) for scale, height in self.samples]
-        # Use 75th percentile instead of median to bias towards larger scales
-        return float(np.percentile(normalized_scales, 75))
+        return float(np.percentile(normalized_scales, self.scale_percentile))
 
     def reference_height(self) -> float | None:
         if not self.samples:

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     lk_max_level: int = Field(default=3, ge=0)
     refresh_interval_frames: int = Field(default=30, ge=1)
     min_track_count: int = Field(default=100, ge=1)
+    scale_percentile: int = Field(default=70, ge=50, le=95)
     video_path: Path = Field(default=Path("input/video1.mp4"))
     telemetry_path: Path = Field(default=Path("input/dji.srt"))
     output_dir: Path = Field(default=Path("output"))
