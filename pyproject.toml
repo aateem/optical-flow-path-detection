@@ -13,12 +13,11 @@ dependencies = [
     "numpy (>=2.0.0,<2.3.0)",
     "pydantic (>=2.12.5,<3.0.0)",
     "pydantic-settings (>=2.12.0,<3.0.0)",
-    "folium (>=0.19.0,<1.0.0)",
-    "pandas (>=2.0.0,<3.0.0)"
+    "folium (>=0.19.0,<1.0.0)"
 ]
 
 [project.scripts]
-drone-path-analyze = "drone_path.main:main"
+drone-path-analyze = "drone_path.cli:main"
 
 
 [build-system]
