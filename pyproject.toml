@@ -17,12 +17,21 @@ dependencies = [
     "pandas (>=2.0.0,<3.0.0)"
 ]
 
+[project.scripts]
+drone-path-analyze = "drone_path.main:main"
+
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
+[tool.poetry]
+packages = [
+    { include = "drone_path", from = "src" }
+]
+
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.2"
 ruff = "^0.14.13"
+
 
