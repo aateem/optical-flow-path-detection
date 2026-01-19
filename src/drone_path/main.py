@@ -139,7 +139,9 @@ def main() -> int:
 
         if phase == "A":
             if telemetry_frame is not None:
-                calibrator.update(flow.magnitude, telemetry_frame.h_speed)
+                calibrator.update(
+                    flow.magnitude, telemetry_frame.h_speed, telemetry_frame.altitude
+                )
                 if last_predicted_second != current_second:
                     predicted_points.append(
                         PathPoint(
@@ -154,6 +156,13 @@ def main() -> int:
         else:
             if scale_final is None:
                 scale_final = calibrator.final_scale() or 0.0
+                h_ref = calibrator.reference_height()
+                if h_ref is None:
+                    print(
+                        "WARNING: No valid height samples collected during calibration. "
+                        "Using fallback behavior (ratio=1.0)."
+                    )
+                    h_ref = 50.0
                 height, width = frame.shape[:2]
                 dead_reckoner = DeadReckoner(
                     scale=scale_final,
@@ -161,6 +170,7 @@ def main() -> int:
                     min_flow_threshold=settings.min_flow_threshold,
                     frame_width=width,
                     frame_height=height,
+                    reference_height=h_ref,
                 )
                 if handover is not None:
                     projector = GeoProjector(handover.lat, handover.lon)
@@ -176,19 +186,30 @@ def main() -> int:
                     last_predicted_second = current_second
 
             if dead_reckoner is not None and projector is not None:
-                east_m, north_m = dead_reckoner.update(flow)
-                if last_predicted_second != current_second:
-                    lat, lon = projector.local_to_geo(east_m, north_m)
-                    predicted_points.append(
-                        PathPoint(
-                            timestamp_sec=timestamp_sec,
-                            lat=lat,
-                            lon=lon,
-                            source="predicted",
-                            phase="B",
+                current_height = (
+                    telemetry_frame.altitude if telemetry_frame is not None else None
+                )
+                result = dead_reckoner.update(flow, current_height)
+                if result is None:
+                    if frame_idx % int(max(1, fps)) == 0:
+                        print(
+                            f"WARNING: No altitude data at t={timestamp_sec:.1f}s. "
+                            "Halting dead reckoning."
                         )
-                    )
-                    last_predicted_second = current_second
+                else:
+                    east_m, north_m = result
+                    if last_predicted_second != current_second:
+                        lat, lon = projector.local_to_geo(east_m, north_m)
+                        predicted_points.append(
+                            PathPoint(
+                                timestamp_sec=timestamp_sec,
+                                lat=lat,
+                                lon=lon,
+                                source="predicted",
+                                phase="B",
+                            )
+                        )
+                        last_predicted_second = current_second
 
         if frame_idx % int(max(1, fps)) == 0:
             print(

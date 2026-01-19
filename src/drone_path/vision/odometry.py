@@ -13,21 +13,49 @@ class ScaleCalibrator(BaseModel):
     fps: float
     min_flow_threshold: float
     min_gps_speed: float
-    samples: list[float] = Field(default_factory=list)
+    samples: list[tuple[float, float]] = Field(default_factory=list)  # (scale, height) pairs
 
-    def update(self, flow_magnitude: float, gps_speed: float) -> float | None:
+    def update(
+        self, flow_magnitude: float, gps_speed: float, height: float | None = None
+    ) -> float | None:
         if self.fps <= 0:
             return None
         if gps_speed < self.min_gps_speed or flow_magnitude < self.min_flow_threshold:
             return None
+        if height is None or height < 10.0:
+            return None
+        
+        # Compute raw scale at current height
         scale = gps_speed / (flow_magnitude * self.fps)
-        self.samples.append(scale)
+        self.samples.append((scale, height))
         return scale
 
     def final_scale(self) -> float | None:
+        """Returns scale normalized to reference height using 75th percentile."""
         if not self.samples:
             return None
-        return float(np.median(self.samples))
+        
+        h_ref = self.reference_height()
+        if h_ref is None:
+            # Fallback: no height normalization, use 75th percentile
+            return float(np.percentile([s for s, h in self.samples], 75))
+        
+        # Normalize all scale samples to reference height
+        # K_normalized = K_raw × (H_ref / H_sample)
+        normalized_scales = [scale * (h_ref / height) for scale, height in self.samples]
+        # Use 75th percentile instead of median to bias towards larger scales
+        return float(np.percentile(normalized_scales, 75))
+
+    def reference_height(self) -> float | None:
+        if not self.samples:
+            return None
+        heights = [height for _, height in self.samples]
+        return float(np.median(heights))
+
+
+MIN_ALTITUDE_CLAMP = 10.0  # Clamp very low/negative altitudes to reasonable minimum
+MAX_ALTITUDE_RATIO = 5.0  # Allow significant altitude changes (up to 5x reference height)
+USE_HEIGHT_CORRECTION = True  # Enable height correction for real altitude changes
 
 
 class DeadReckoner(BaseModel):
@@ -38,6 +66,7 @@ class DeadReckoner(BaseModel):
     min_flow_threshold: float
     frame_width: int
     frame_height: int
+    reference_height: float
     position: np.ndarray = Field(default_factory=lambda: np.array([0.0, 0.0]))
     rotation: np.ndarray = Field(default_factory=lambda: np.eye(3))
     camera_matrix: np.ndarray | None = None
@@ -51,13 +80,25 @@ class DeadReckoner(BaseModel):
             dtype=np.float64,
         )
 
-    def update(self, flow: FlowResult) -> tuple[float, float]:
+    def update(
+        self, flow: FlowResult, current_height: float | None = None
+    ) -> tuple[float, float] | None:
+        if current_height is None:
+            return None
+
         if self.fps <= 0:
             return float(self.position[0]), float(self.position[1])
         if flow.magnitude < self.min_flow_threshold:
             return float(self.position[0]), float(self.position[1])
 
-        speed = flow.magnitude * self.fps * self.scale
+        clamped_height = max(current_height, MIN_ALTITUDE_CLAMP)
+        altitude_ratio = clamped_height / self.reference_height
+        altitude_ratio = min(altitude_ratio, MAX_ALTITUDE_RATIO)
+        
+        if not USE_HEIGHT_CORRECTION:
+            altitude_ratio = 1.0
+
+        speed = flow.magnitude * self.fps * self.scale * altitude_ratio
         distance = speed / self.fps
 
         rotation = self._estimate_rotation(flow)
